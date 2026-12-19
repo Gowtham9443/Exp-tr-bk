@@ -9,8 +9,7 @@ const day = d => new Date(d).toISOString().slice(0, 10);
 // Standard PDF fonts cannot draw the rupee sign, so the PDF uses "Rs."
 const PDF_SYMBOL = { INR: 'Rs. ', USD: '$', EUR: '€', GBP: '£' };
 const XLSX_FORMAT = { INR: '"₹"#,##0.00', USD: '"$"#,##0.00', EUR: '"€"#,##0.00', GBP: '"£"#,##0.00' };
-const DEFAULT_BRAND = '#4338ca';
-const { LABEL: FRIEND_LABEL, statusText: friendStatus } = require('./friendMath');
+const TEAL = '#0d6a6a';
 
 function fmtMoney(n, cur) {
   const body = Math.abs(n).toLocaleString(cur === 'INR' ? 'en-IN' : 'en-US', {
@@ -19,7 +18,7 @@ function fmtMoney(n, cur) {
   return `${n < 0 ? '-' : ''}${PDF_SYMBOL[cur] || cur + ' '}${body}`;
 }
 
-function buildReport({ user, label, expenses, incomes, savings, bikeServices = [], loans = [], friends = [], friendEntries = [] }) {
+function buildReport({ user, label, expenses, incomes, savings }) {
   const spent = sum(expenses);
   const income = sum(incomes);
   const saved = sum(savings);
@@ -40,21 +39,7 @@ function buildReport({ user, label, expenses, incomes, savings, bikeServices = [
       paymentMethod: e.paymentMethod, amount: e.amount, note: e.note || ''
     })),
     incomes: incomes.map(i => ({ date: day(i.date), source: i.source, amount: i.amount, note: i.note || '' })),
-    savings: savings.map(s => ({ date: day(s.date), kind: s.kind, amount: s.amount, note: s.note || '' })),
-    bikeServices: bikeServices.map(s => ({
-      date: day(s.date), bike: s.bike, type: s.type, odometer: s.odometer, cost: s.cost,
-      nextDue: [s.nextDueDate ? day(s.nextDueDate) : '', s.nextDueKm != null ? `${s.nextDueKm} km` : ''].filter(Boolean).join(' / '),
-      note: s.note || ''
-    })),
-    friends: friends.map(f => ({ name: f.name, status: friendStatus(f.balance), amount: Math.abs(f.balance) })),
-    friendEntries: friendEntries.map(e => ({
-      date: day(e.date), friend: e.friendName, type: FRIEND_LABEL[e.type], amount: e.amount, note: e.note || ''
-    })),
-    loans: loans.map(l => ({
-      name: l.name, type: l.type, lender: l.lender || '', principal: l.principal, interestRate: l.interestRate,
-      tenureMonths: l.tenureMonths, emi: l.emi, paid: l.summary.paid, remaining: l.summary.remaining,
-      nextDue: l.summary.nextDue ? day(l.summary.nextDue) : '', status: l.summary.closed ? 'Paid off' : 'Active'
-    }))
+    savings: savings.map(s => ({ date: day(s.date), kind: s.kind, amount: s.amount, note: s.note || '' }))
   };
 }
 
@@ -81,10 +66,6 @@ function makeJson(r) {
       byCategory: r.byCategory.map(c => ({ category: c.category, amount: c.amount })),
       income: r.incomes,
       savings: r.savings,
-      bikeServices: r.bikeServices,
-      friends: r.friends,
-      friendEntries: r.friendEntries,
-      loans: r.loans,
       expenses: r.expenses
     },
     null,
@@ -93,8 +74,7 @@ function makeJson(r) {
 }
 
 /* ---------------- Excel ---------------- */
-async function makeXlsx(r, brand = DEFAULT_BRAND) {
-  const TEAL = brand;
+async function makeXlsx(r) {
   const money = XLSX_FORMAT[r.user.currency] || '#,##0.00';
   const writeFile = writeXlsxFile.default || writeXlsxFile;
 
@@ -119,7 +99,7 @@ async function makeXlsx(r, brand = DEFAULT_BRAND) {
 
   const summaryRows = [
     [{ value: 'Daily Expenses report', fontSize: 16, fontWeight: 'bold', textColor: TEAL }],
-    [{ value: `${r.label} | ${r.user.name} | ${r.user.email}`, textColor: '#64668c' }],
+    [{ value: `${r.label} | ${r.user.name} | ${r.user.email}`, textColor: '#5d7279' }],
     [],
     [bold('Income'), total(sumOf('Income', 'D', r.incomes.length))],
     [bold('Expenses'), total(sumOf('Expenses', 'F', r.expenses.length))],
@@ -140,26 +120,13 @@ async function makeXlsx(r, brand = DEFAULT_BRAND) {
     sheet('Income', ['Date', 'Type', 'Note', 'Amount'], [12, 16, 36, 14],
       r.incomes.map(i => [date(i.date), text(i.source), text(i.note), amount(i.amount)])),
     sheet('Savings', ['Date', 'Type', 'Note', 'Amount'], [12, 18, 36, 14],
-      r.savings.map(v => [date(v.date), text(v.kind), text(v.note), amount(v.amount)])),
-    sheet('Bike service', ['Date', 'Bike', 'Type', 'Odometer (km)', 'Cost', 'Next due', 'Note'], [12, 16, 18, 14, 14, 22, 30],
-      r.bikeServices.map(s => [date(s.date), text(s.bike), text(s.type),
-        { value: s.odometer ?? undefined, type: Number, format: '#,##0' }, amount(s.cost), text(s.nextDue), text(s.note)])),
-    sheet('Loans', ['Loan', 'Type', 'Lender', 'Amount', 'Rate %', 'Months', 'EMI', 'Paid', 'Remaining', 'Next due', 'Status'],
-      [22, 16, 18, 14, 9, 9, 13, 14, 14, 12, 11],
-      r.loans.map(l => [text(l.name), text(l.type), text(l.lender), amount(l.principal),
-        { value: l.interestRate, type: Number, format: '0.00' }, { value: l.tenureMonths, type: Number },
-        amount(l.emi), amount(l.paid), amount(l.remaining), text(l.nextDue), text(l.status)])),
-    sheet('Friends', ['Friend', 'Status', 'Amount'], [24, 14, 16],
-      r.friends.map(f => [text(f.name), text(f.status), amount(f.amount)])),
-    sheet('Friend entries', ['Date', 'Friend', 'Type', 'Amount', 'Note'], [12, 20, 16, 14, 32],
-      r.friendEntries.map(e => [date(e.date), text(e.friend), text(e.type), amount(e.amount), text(e.note)]))
+      r.savings.map(v => [date(v.date), text(v.kind), text(v.note), amount(v.amount)]))
   ]).toBuffer();
 }
 
 /* ---------------- PDF ---------------- */
-function makePdf(r, brand = DEFAULT_BRAND) {
+function makePdf(r) {
   return new Promise((resolve, reject) => {
-    const TEAL = brand;
     const doc = new PDFDocument({
       size: 'A4', margin: 40, bufferPages: true,
       info: { Title: `Daily Expenses - ${r.label}`, Author: 'Daily Expenses' }
@@ -173,14 +140,14 @@ function makePdf(r, brand = DEFAULT_BRAND) {
     const M = n => fmtMoney(n, cur);
     const L = 40;
     const W = 515;
-    const INK = '#1a1b3a', MUTED = '#64668c', LINE = '#e3e4f2', SOFT = '#f4f5fb';
+    const INK = '#12262d', MUTED = '#5d7279', LINE = '#dbe3e4', SOFT = '#f3f6f6';
     const RED = '#cf3f22', GREEN = '#2f8f1f';
     const bottom = () => doc.page.height - doc.page.margins.bottom - 20;
 
     // header band
     doc.rect(0, 0, doc.page.width, 86).fill(TEAL);
     doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(20).text('Daily Expenses', L, 26, { lineBreak: false });
-    doc.fillColor('#dcdcff').font('Helvetica').fontSize(10.5)
+    doc.fillColor('#d6ecec').font('Helvetica').fontSize(10.5)
       .text(`${r.label}   |   ${r.user.name}   |   ${r.user.email}`, L, 54, { width: W, height: 14, ellipsis: true });
 
     // summary boxes
@@ -277,45 +244,13 @@ function makePdf(r, brand = DEFAULT_BRAND) {
       { ...amount, w: 100 }
     ], r.savings, M(r.totals.saved));
 
-    table('Bike service', [
-      { key: 'date', label: 'Date', w: 62 },
-      { key: 'bike', label: 'Bike', w: 80 },
-      { key: 'type', label: 'Type', w: 100 },
-      { key: 'odometer', label: 'Odometer', w: 68, align: 'right', fmt: v => (v == null ? '' : v.toLocaleString('en-IN') + ' km') },
-      { key: 'nextDue', label: 'Next due', w: 105 },
-      { ...amount, w: 100, key: 'cost' }
-    ], r.bikeServices, M(r.bikeServices.reduce((a, s) => a + s.cost, 0)));
-
-    table('Loans', [
-      { key: 'name', label: 'Loan', w: 105 },
-      { key: 'status', label: 'Status', w: 58 },
-      { key: 'emi', label: 'EMI', w: 80, align: 'right', fmt: M },
-      { key: 'paid', label: 'Paid', w: 90, align: 'right', fmt: M },
-      { key: 'remaining', label: 'Remaining', w: 98, align: 'right', fmt: M },
-      { key: 'nextDue', label: 'Next due', w: 84 }
-    ], r.loans);
-
-    table('Friends (current balances)', [
-      { key: 'name', label: 'Friend', w: 215 },
-      { key: 'status', label: 'Status', w: 100 },
-      { ...amount, w: 200 }
-    ], r.friends);
-
-    table('Friend entries', [
-      { key: 'date', label: 'Date', w: 62 },
-      { key: 'friend', label: 'Friend', w: 110 },
-      { key: 'type', label: 'Type', w: 95 },
-      { key: 'note', label: 'Note', w: 168 },
-      { ...amount, w: 80 }
-    ], r.friendEntries);
-
     // page numbers
     const range = doc.bufferedPageRange();
     for (let i = 0; i < range.count; i++) {
       doc.switchToPage(i);
       const margin = doc.page.margins.bottom;
       doc.page.margins.bottom = 0;
-      doc.fillColor('#9a9cc4').font('Helvetica').fontSize(8)
+      doc.fillColor('#8ea1a7').font('Helvetica').fontSize(8)
         .text(`Page ${i + 1} of ${range.count}`, L, doc.page.height - 28, { width: W, align: 'center', lineBreak: false });
       doc.page.margins.bottom = margin;
     }

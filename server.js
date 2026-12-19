@@ -1,16 +1,54 @@
-require('dotenv').config();
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+// ---- Environment loading ----
+// Local: reads backend/.env (also accepts .env.txt / _env / env, common Windows mistakes).
+// Render/hosting: no file needed, variables come from the dashboard.
+const isHosted = !!process.env.RENDER || process.env.NODE_ENV === 'production';
+const envCandidates = ['.env', '.env.txt', '_env', 'env'].map(n => path.join(__dirname, n));
+const envPath = envCandidates.find(f => fs.existsSync(f));
+if (envPath) {
+  const result = require('dotenv').config({ path: envPath });
+  if (result.error) {
+    console.error(`Could not read ${envPath}: ${result.error.message}`);
+    process.exit(1);
+  }
+  console.log(`Loaded environment from ${envPath}`);
+} else if (!isHosted) {
+  console.warn(`No .env file found in ${__dirname}. Create one there (see .env.example).`);
+}
+
+// Local only: if JWT_SECRET is missing, generate one and save it so setup never blocks.
+if (!process.env.JWT_SECRET && !isHosted) {
+  const secret = crypto.randomBytes(32).toString('hex');
+  const target = envPath || path.join(__dirname, '.env');
+  try {
+    const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
+    const sep = existing && !existing.endsWith('\n') ? '\n' : '';
+    fs.appendFileSync(target, `${sep}JWT_SECRET=${secret}\n`);
+    console.log(`JWT_SECRET was missing, generated one and saved it to ${target}`);
+  } catch (e) {
+    console.warn(`Could not save JWT_SECRET to ${target}: ${e.message} (using a temporary one)`);
+  }
+  process.env.JWT_SECRET = secret;
+}
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
 const rateLimit = require('express-rate-limit');
 
 if (!process.env.JWT_SECRET) {
-  console.error('JWT_SECRET is missing. Add it to .env');
+  console.error('JWT_SECRET is missing. Add it to backend/.env (local) or Render > Environment (hosted).');
   process.exit(1);
 }
 
 const app = express();
+app.set('trust proxy', 1); // Render sits behind a proxy; needed for correct client IP in rate limiting
 const PORT = process.env.PORT || 3000;
+if (!process.env.MONGODB_URI) {
+  console.warn('MONGODB_URI not set, falling back to local MongoDB.');
+}
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/expense_tracker';
 
 const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
@@ -40,10 +78,6 @@ app.use('/api/auth', require('./routes/auth'));
 app.use('/api/expenses', require('./routes/expenses'));
 app.use('/api/income', require('./routes/income'));
 app.use('/api/savings', require('./routes/savings'));
-app.use('/api/bike-services', require('./routes/bike'));
-app.use('/api/loans', require('./routes/loans'));
-app.use('/api/friends', require('./routes/friends'));
-app.use('/api/reminders', require('./routes/reminders'));
 app.use('/api/export', require('./routes/export'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -62,9 +96,12 @@ mongoose
   .connect(MONGODB_URI)
   .then(() => {
     console.log('MongoDB connected');
-    app.listen(PORT, () => console.log(`API running at http://localhost:${PORT}`));
+    app.listen(PORT, '0.0.0.0', () => console.log(`API running on port ${PORT}`));
   })
   .catch(err => {
     console.error('MongoDB connection failed:', err.message);
+    if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|whitelist|IP|Server selection/i.test(err.message)) {
+      console.error('If you use Atlas: add your current IP under Network Access and check the URI/password.');
+    }
     process.exit(1);
   });
