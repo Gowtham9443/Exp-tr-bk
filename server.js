@@ -51,15 +51,25 @@ if (!process.env.MONGODB_URI) {
 }
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/expense_tracker';
 
-const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
-  .split(',')
-  .map(o => o.trim())
+// Always-allowed deployed frontends, plus anything listed in CLIENT_ORIGIN (comma-separated).
+const DEFAULT_ORIGINS = ['https://hilarious-swan-d7fe21.netlify.app'];
+const allowedOrigins = [
+  ...DEFAULT_ORIGINS,
+  ...(process.env.CLIENT_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173').split(',')
+]
+  .map(o => o.trim().replace(/\/+$/, '')) // trim spaces and trailing slashes
   .filter(Boolean);
+console.log('Allowed origins:', allowedOrigins.join(', '));
+
+// Any localhost / 127.0.0.1 port is always allowed (local frontend testing against the hosted API).
+const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 app.use(
   cors({
     origin: (origin, cb) =>
-      !origin || allowedOrigins.includes(origin) ? cb(null, true) : cb(new Error('CORS blocked')),
+      !origin || allowedOrigins.includes(origin) || localOrigin.test(origin)
+        ? cb(null, true)
+        : cb(new Error('CORS blocked')),
     allowedHeaders: ['Content-Type', 'Authorization'],
     exposedHeaders: ['Content-Disposition']
   })
