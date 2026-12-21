@@ -51,29 +51,18 @@ if (!process.env.MONGODB_URI) {
 }
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/expense_tracker';
 
-// Always-allowed deployed frontends, plus anything listed in CLIENT_ORIGIN (comma-separated).
-const DEFAULT_ORIGINS = ['https://hilarious-swan-d7fe21.netlify.app'];
-const allowedOrigins = [
-  ...DEFAULT_ORIGINS,
-  ...(process.env.CLIENT_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173').split(',')
-]
-  .map(o => o.trim().replace(/\/+$/, '')) // trim spaces and trailing slashes
-  .filter(Boolean);
-console.log('Allowed origins:', allowedOrigins.join(', '));
-
-// Any localhost / 127.0.0.1 port is always allowed (local frontend testing against the hosted API).
-const localOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-
+// CORS: the API uses Bearer tokens (no cookies), so any site may call it. This removes
+// "Cannot reach the server" errors caused by a wrong or missing allowed-origin setting.
 app.use(
   cors({
-    origin: (origin, cb) =>
-      !origin || allowedOrigins.includes(origin) || localOrigin.test(origin)
-        ? cb(null, true)
-        : cb(new Error('CORS blocked')),
+    origin: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
-    exposedHeaders: ['Content-Disposition']
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    exposedHeaders: ['Content-Disposition'],
+    maxAge: 86400
   })
 );
+
 app.use(express.json({ limit: '50kb' }));
 
 app.get('/', (req, res) => res.json({ name: 'expense-tracker-api', status: 'ok' }));
